@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>PID Symbol & Text Analyzer</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root{
+      --bg:#0f1222; --card:#171a2b; --muted:#7b84a8; --text:#e8ebff;
+      --accent:#7c5cff; --accent2:#19c37d; --danger:#ff3b30; --warning:#ffb020;
+      --border:#2a2f4a;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,Inter,"Helvetica Neue",Arial;
+      color:var(--text); background:linear-gradient(180deg,#0e1020 0%,#131735 100%);
+    }
+    .wrap{max-width:1200px;margin:24px auto;padding:0 16px}
+    .header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+    .brand{display:flex;align-items:center;gap:10px}
+    .logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--accent),#35a0ff)}
+    .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    .btn{
+      appearance:none;border:1px solid var(--border);background:var(--card);color:var(--text);
+      padding:8px 12px;border-radius:10px;cursor:pointer;transition:.15s transform,.15s background;
+    }
+    .btn:hover{transform:translateY(-1px);background:#1c2036}
+    .btn[disabled]{opacity:.5;cursor:not-allowed}
+    .primary{background:linear-gradient(135deg,var(--accent),#35a0ff);border-color:transparent}
+    .success{background:linear-gradient(135deg,var(--accent2),#58e1a5);border-color:transparent;color:#091014}
+    .grid{display:grid;grid-template-columns:360px 1fr;gap:16px}
+    @media (max-width:980px){.grid{grid-template-columns:1fr}}
+    .panel{background:rgba(18,21,40,.75);border:1px solid var(--border);border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+    .panel .title{padding:12px 14px;background:linear-gradient(145deg,#1a1f3c,#12162c);border-bottom:1px solid var(--border);font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .panel .content{padding:12px 14px}
+    .chip{padding:6px 10px;border:1px solid var(--border);border-radius:999px;background:#151935;color:var(--muted)}
+    .input,select{background:#0e1228;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:8px 10px;outline:none;min-width:160px}
+    input[type="range"]{width:160px}
+    .viewer{position:relative;background:#0b0e1d;border-top:1px solid var(--border)}
+    .toolbar{display:flex;gap:8px;padding:10px;align-items:center;border-bottom:1px solid var(--border);background:#0d1024}
+
+    /* Scrollable, pannable viewport */
+    .canvas-wrap{
+      position:relative;
+      overflow:auto;                /* scrollbars for panning */
+      height:72vh;
+      background:#0b0e1d;
+    }
+    /* content that scales; anchored top-left for precise math */
+    #pageWrap{
+      position:relative;
+      transform-origin:0 0;         /* critical for zoom-to-cursor */
+      display:inline-block;
+    }
+    .page-img{display:block;max-width:100%;max-height:70vh;width:auto;height:auto;border-radius:10px}
+    .bbox-overlay{position:absolute;left:0;top:0;pointer-events:auto} /* allow tooltip/clicks */
+
+    .legend{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:12px}
+    .sw{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:4px}
+    .sw-red{background:#ff3b30}.sw-ylw{background:#ffb020}.sw-grn{background:#19c37d}
+
+    .table{width:100%;border-collapse:collapse;font-size:13px}
+    .table th,.table td{padding:8px 10px;border-bottom:1px solid var(--border)}
+    .table th{color:#a7b0d6;text-align:left;background:#0f1330;position:sticky;top:0}
+    .row:hover{background:#141a3b}.row.active{outline:2px solid var(--accent);outline-offset:-2px}
+    .tag{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--border);color:#cbd3ff}
+    .tag.arrow{background:#3b120d;color:#ffb7ad;border-color:#7d2a22}
+    .tag.instr{background:#0d2e1f;color:#a7f3cf;border-color:#2a6a4d}
+    .muted{color:var(--muted)}
+    .notice{color:#a8b0d9;padding:8px 0 0}
+    .progress{height:6px;background:#1b2146;border-radius:999px;overflow:hidden}
+    .progress>span{display:block;height:100%;width:0;background:linear-gradient(90deg,#7c5cff,#35a0ff)}
+
+    /* Spinner */
+    .spinner{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:36px;height:36px;border-radius:50%;border:3px solid #2a2f4a;border-top-color:#7c5cff;animation:spin .9s linear infinite;display:none}
+    @keyframes spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+
+    /* Spacebar-pan cursor */
+    .canvas-wrap.is-panning { cursor: grab; }
+    .canvas-wrap.is-panning:active { cursor: grabbing; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="brand">
+        <div class="logo"></div>
+        <div>
+          <h2 style="margin:0">PID Symbol & Text Analyzer</h2>
+          <div class="muted" style="font-size:12px">YOLO + OCR • patched inference • interactive viewer</div>
+        </div>
+      </div>
+      <div class="controls">
+        <input id="fileInput" type="file" accept="application/pdf" class="input" />
+        <button id="btnUpload" class="btn primary">Upload</button>
+        <button id="btnAnalyze" class="btn success" disabled>Analyze</button>
+        <button id="btnReset" class="btn" disabled>Reset</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- Left panel -->
+      <div class="panel" style="min-height:280px">
+        <div class="title">
+          <span>Results & Filters</span>
+          <div class="legend">
+            <span class="sw sw-red"></span>YOLO/Arrows
+            <span class="sw sw-ylw" style="margin-left:8px"></span>Other
+            <span class="sw sw-grn" style="margin-left:8px"></span>Instruments
+          </div>
+        </div>
+        <div class="content" style="padding-bottom:0">
+          <div class="controls" style="margin-bottom:10px">
+            <input id="search" class="input" placeholder="Search text / class…" />
+            <select id="classFilter">
+              <option value="">All classes</option>
+              <option value="instrument">Instruments</option>
+              <option value="arrow">Arrows</option>
+              <option value="valve">Valves</option>
+            </select>
+            <label class="chip">Min conf
+              <input id="minConf" type="range" min="0" max="1" step="0.01" value="0.25" />
+            </label>
+            <label class="chip"><input id="chkOverlay" type="checkbox" checked /> show overlay</label>
+            <label class="chip"><input id="chkUseAnnotated" type="checkbox" /> show server-annotated</label>
+            <button id="btnExportCsv" class="btn" disabled>Export CSV</button>
+            <button id="btnExportJson" class="btn" disabled>Export JSON</button>
+          </div>
+        </div>
+        <div class="content" style="max-height:320px;overflow:auto;padding-top:0">
+          <table class="table" id="tbl">
+            <thead>
+              <tr><th style="width:60px">Page</th><th>Class</th><th>Text</th><th style="width:80px">Conf</th></tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+          <div id="emptyMsg" class="notice" style="display:none">No symbols match current filters.</div>
+        </div>
+      </div>
+
+      <!-- Right viewer -->
+      <div class="panel viewer">
+        <div class="title">
+          <span>PDF Viewer</span>
+          <div class="toolbar">
+            <button id="btnPrev" class="btn" disabled>&larr; Prev</button>
+            <span id="pageLabel" class="chip">Page 0 of 0</span>
+            <button id="btnNext" class="btn" disabled>Next &rarr;</button>
+            <span class="chip">Zoom
+              <input id="zoom" type="range" min="0.4" max="6" step="0.05" value="1" style="vertical-align:middle" />
+            </span>
+          </div>
+        </div>
+        <div class="canvas-wrap" id="canvasWrap">
+          <div id="pageWrap" class="page-container">
+            <img id="pageImg" class="page-img" alt="page" />
+            <div id="spinner" class="spinner"></div>
+            <svg id="overlay" class="bbox-overlay"></svg>
+          </div>
+        </div>
+        <div class="content">
+          <div id="statusBar" class="notice"></div>
+          <div class="progress" id="progress" style="display:none"><span></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ---------- state ---------- */
+let JOB = null;          // API result bundle
+let PAGE = 0;
+let FILTERS = { q:"", type:"", minConf:0.25, overlay:true, useAnnotated:false };
+
+/* ---------- helpers ---------- */
+const $ = sel => document.querySelector(sel);
+const fmt = n => typeof n === "number" ? n.toFixed(2) : "-";
+
+function toText(val){
+  if (val == null) return "";
+  if (Array.isArray(val)) return val.map(toText).join(" ").trim();
+  if (typeof val === "object") return Object.values(val).map(toText).join(" ").trim();
+  return String(val);
+}
+
+function pdfToImageCoords(bboxPdf, pageSizePdf, imgW, imgH) {
+  const [pdfW, pdfH] = pageSizePdf || [1,1];
+  const sx = imgW / pdfW, sy = imgH / pdfH;
+  const [x1,y1,x2,y2] = bboxPdf || [0,0,0,0];
+  return [x1*sx, y1*sy, x2*sx, y2*sy];
+}
+
+function classBucket(name="") {
+  const c = String(name).toLowerCase();
+  if (/^arrow_/.test(c) || c.includes("arrow")) return "arrow";
+  if (/(instrument|panel|transmitter|indicator|controller|switch)/.test(c)) return "instrument";
+  if (c.includes("valve")) return "valve";
+  return "other";
+}
+
+function debounce(fn, ms=250){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a),ms); } }
+
+/* ---------- API ---------- */
+async function uploadPDF(file){
+  const fd = new FormData(); fd.append("file", file);
+  const r = await fetch("/upload", { method:"POST", body:fd });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+async function analyze(jobId){
+  const r = await fetch(`/analyze/${jobId}`, { method:"POST" });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+async function getResults(jobId){
+  const r = await fetch(`/results/${jobId}`);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+async function getStatus(jobId){
+  const r = await fetch(`/status/${jobId}`);
+  return r.ok ? r.json() : null;
+}
+
+/* ---------- workflow ---------- */
+$("#btnUpload").onclick = async ()=>{
+  try{
+    const file = $("#fileInput").files[0];
+    if(!file){ alert("Choose a PDF first."); return; }
+    setStatus("Uploading…"); setProgress(10);
+    const { job_id } = await uploadPDF(file);
+    JOB = { job_id, pages:[] };
+    $("#btnAnalyze").disabled = false;
+    $("#btnReset").disabled = false;
+    setStatus(`Uploaded ✓  Job: ${job_id}`); setProgress(0);
+  }catch(e){ setStatus(`Upload failed: ${e}`, true); }
+};
+
+$("#btnAnalyze").onclick = async ()=>{
+  if(!JOB) return;
+  $("#btnAnalyze").disabled = true;
+  setStatus("Analyzing…"); setProgress(15);
+  try{
+    await analyze(JOB.job_id);
+    await pollUntilDone(JOB.job_id);
+    const data = await getResults(JOB.job_id);
+    if(data && data.results){ JOB = data.results; }
+    setStatus("Done ✓"); setProgress(100);
+    setupAfterResults(); render();
+  }catch(e){ setStatus(`Analyze failed: ${e}`, true); setProgress(0); }
+};
+
+$("#btnReset").onclick = ()=> location.reload();
+
+async function pollUntilDone(jobId){
+  let pct = 20;
+  for(;;){
+    const s = await getStatus(jobId);
+    if(!s) break;
+    if(s.status === "completed") break;
+    if(s.status === "failed") throw new Error(s.error || "failed");
+    pct = Math.min(95, pct+3); setProgress(pct);
+    await new Promise(r=>setTimeout(r, 800));
+  }
+}
+
+/* ---------- filters & table ---------- */
+$("#search").oninput = debounce(e=>{ FILTERS.q = e.target.value.trim().toLowerCase(); renderTable(); drawOverlay(); });
+$("#classFilter").onchange = e=>{ FILTERS.type = e.target.value; renderTable(); drawOverlay(); };
+$("#minConf").oninput = e=>{ FILTERS.minConf = +e.target.value; renderTable(); drawOverlay(); };
+$("#chkOverlay").onchange = e=>{ FILTERS.overlay = e.target.checked; drawOverlay(); };
+$("#chkUseAnnotated").onchange = e=>{ FILTERS.useAnnotated = e.target.checked; loadImage(); };
+$("#btnExportCsv").onclick = ()=> JOB && window.open(`/export/${JOB.job_id}/csv`, "_blank");
+$("#btnExportJson").onclick = ()=> JOB && window.open(`/export/${JOB.job_id}/json`, "_blank");
+
+$("#btnPrev").onclick = ()=>{ if(PAGE>0){ PAGE--; render(); } };
+$("#btnNext").onclick = ()=>{ if(JOB && PAGE<JOB.pages.length-1){ PAGE++; render(); } };
+
+/* ---------- zoom & pan (wheel zoom to cursor; space-drag pan) ---------- */
+let Z = 1, Z_MIN=0.4, Z_MAX=6, Z_STEP=0.1;
+const canvasWrap = document.getElementById("canvasWrap");
+const pageWrap   = document.getElementById("pageWrap");
+const pageImg    = document.getElementById("pageImg");
+const zoomSlider = document.getElementById("zoom");
+
+function setZoom(newZ, focusClient=null){
+  newZ = Math.max(Z_MIN, Math.min(Z_MAX, newZ));
+  if (!pageImg || pageImg.naturalWidth === 0) { Z = newZ; return; }
+
+  // focus point in content coords (before zoom)
+  let fx, fy;
+  if (focusClient){
+    const rect = canvasWrap.getBoundingClientRect();
+    fx = canvasWrap.scrollLeft  + (focusClient.x - rect.left);
+    fy = canvasWrap.scrollTop   + (focusClient.y - rect.top);
+  } else {
+    fx = canvasWrap.scrollLeft + canvasWrap.clientWidth/2;
+    fy = canvasWrap.scrollTop  + canvasWrap.clientHeight/2;
+  }
+
+  const k = newZ / Z; Z = newZ;
+  pageWrap.style.transform = `scale(${Z})`;
+  zoomSlider.value = String(Z);
+
+  if (focusClient){
+    const rect = canvasWrap.getBoundingClientRect();
+    canvasWrap.scrollLeft = (fx * k) - (focusClient.x - rect.left);
+    canvasWrap.scrollTop  = (fy * k) - (focusClient.y - rect.top);
+  }
+}
+
+zoomSlider.min=Z_MIN; zoomSlider.max=Z_MAX; zoomSlider.step=0.05; zoomSlider.value=Z;
+zoomSlider.oninput = ()=> setZoom(parseFloat(zoomSlider.value));
+
+canvasWrap.addEventListener("wheel",(e)=>{
+  if (!(e.ctrlKey || e.metaKey)) return;         // ctrl/⌘+wheel (or pinch)
+  e.preventDefault();
+  const dir = e.deltaY > 0 ? -1 : 1;
+  const step = (Z >= 1 ? Z_STEP : Z_STEP*0.5);
+  setZoom(Z + dir*step, {x:e.clientX, y:e.clientY});
+},{passive:false});
+
+canvasWrap.addEventListener("dblclick", (e)=>{
+  e.preventDefault();
+  const dir = e.altKey ? -1 : 1;                 // Alt+doubleclick = zoom out
+  setZoom(Z + dir*0.2, {x:e.clientX, y:e.clientY});
+});
+
+// spacebar-drag panning
+let panActive=false, panStart=null, scrollStart=null;
+window.addEventListener("keydown",(e)=>{
+  if (e.code === "Space" && !panActive){ panActive=true; canvasWrap.classList.add("is-panning"); }
+});
+window.addEventListener("keyup",(e)=>{
+  if (e.code === "Space"){ panActive=false; canvasWrap.classList.remove("is-panning"); }
+});
+canvasWrap.addEventListener("mousedown",(e)=>{
+  if (!panActive) return;
+  e.preventDefault(); panStart={x:e.clientX,y:e.clientY};
+  scrollStart={x:canvasWrap.scrollLeft,y:canvasWrap.scrollTop};
+});
+window.addEventListener("mousemove",(e)=>{
+  if (!panActive || !panStart) return;
+  const dx=e.clientX-panStart.x, dy=e.clientY-panStart.y;
+  canvasWrap.scrollLeft = scrollStart.x - dx;
+  canvasWrap.scrollTop  = scrollStart.y - dy;
+});
+window.addEventListener("mouseup",()=>{ panStart=null; });
+
+/* ---------- post-results rendering ---------- */
+function setupAfterResults(){
+  $("#btnExportCsv").disabled = false;
+  $("#btnExportJson").disabled = false;
+  $("#btnPrev").disabled = false;
+  $("#btnNext").disabled = false;
+  $("#pageLabel").textContent = `Page 1 of ${JOB.pages.length}`;
+}
+function render(){
+  if(!JOB || !JOB.pages.length) return;
+  $("#pageLabel").textContent = `Page ${PAGE+1} of ${JOB.pages.length}`;
+  renderTable(); loadImage();
+}
+function loadImage(){
+  const page = JOB.pages[PAGE];
+  const img = $("#pageImg");
+  const overlay = $("#overlay");
+  const spin = $("#spinner");
+
+  spin.style.display = "block";
+  overlay.innerHTML = "";
+  overlay.style.display = "none";
+
+  const url = FILTERS.useAnnotated
+    ? `/image/${JOB.job_id}/${PAGE}/annotated`
+    : `/image/${JOB.job_id}/${PAGE}`;
+  img.src = url;
+
+  img.onload = () => {
+    spin.style.display = "none";
+    overlay.style.display = FILTERS.overlay ? "block" : "none";
+    setZoom(Z);          // apply current zoom to new page
+    drawOverlay();
+  };
+  img.onerror = () => {
+    spin.style.display = "none";
+    setStatus("Failed to load page image.", true);
+  };
+}
+
+/* ---------- table & filtering ---------- */
+function filteredSymbols(){
+  const page = JOB.pages[PAGE];
+  const q = FILTERS.q, type = FILTERS.type, minC = FILTERS.minConf || 0;
+
+  return page.symbols.filter(s=>{
+    const conf = typeof s.confidence === "number" ? s.confidence : 1;
+    if(conf < minC) return false;
+
+    if(type){
+      const bucket = classBucket(s.class_name);
+      if(type==="instrument" && bucket!=="instrument") return false;
+      if(type==="arrow" && bucket!=="arrow") return false;
+      if(type==="valve" && bucket!=="valve") return false;
+    }
+    if(q){
+      const txt = toText(s.text_inside_clean || s.text_nearby || s.text_inside).toLowerCase();
+      const cls = toText(s.class_name).toLowerCase();
+      if(!txt.includes(q) && !cls.includes(q)) return false;
+    }
+    return true;
+  });
+}
+function renderTable(){
+  const tbody = $("#tbody"); tbody.innerHTML = "";
+  const syms = filteredSymbols();
+  $("#emptyMsg").style.display = syms.length ? "none" : "block";
+
+  for(const s of syms){
+    const tr = document.createElement("tr"); tr.className="row";
+    tr.onclick = ()=> { highlightSymbol(s); };
+    const conf = typeof s.confidence === "number" ? s.confidence : null;
+    const tag = document.createElement("span");
+    const bucket = classBucket(s.class_name);
+    tag.className = "tag " + (bucket==="instrument" ? "instr" : bucket==="arrow" ? "arrow": "");
+    tag.textContent = s.class_name || "symbol";
+
+    const textCell = toText(s.text_inside_clean || s.text_nearby || s.text_inside).replace(/</g,"&lt;");
+
+    tr.innerHTML = `
+      <td>${(s.page ?? PAGE)+1}</td>
+      <td></td>
+      <td>${textCell}</td>
+      <td>${conf==null? "-" : conf.toFixed(2)}</td>`;
+    tr.children[1].appendChild(tag);
+    tbody.appendChild(tr);
+  }
+}
+
+/* ---------- overlay drawing ---------- */
+function drawOverlay(){
+  const img = $("#pageImg");
+  const overlay = $("#overlay");
+  overlay.innerHTML = "";
+
+  if(!FILTERS.overlay || !JOB || !JOB.pages.length || !img.complete || img.naturalWidth === 0) {
+    overlay.style.display = "none";
+    return;
+  }
+  overlay.style.display = "block";
+
+  const page = JOB.pages[PAGE];
+  const syms = filteredSymbols();
+
+  // size overlay to the displayed image (pre-transform)
+  const w = img.clientWidth, h = img.clientHeight;
+  overlay.setAttribute("width", w); overlay.setAttribute("height", h);
+  overlay.style.width = w+"px"; overlay.style.height = h+"px";
+
+  const sx = w / img.naturalWidth, sy = h / img.naturalHeight;
+
+  syms.forEach(s=>{
+    let x1,y1,x2,y2;
+    if (Array.isArray(s.bbox_image)) {
+      const [ix1,iy1,ix2,iy2] = s.bbox_image;
+      x1=ix1*sx; y1=iy1*sy; x2=ix2*sx; y2=iy2*sy;
+    } else if ((s.bbox_pdf || s.bbox) && Array.isArray(page.page_size)) {
+      const pdfBox = s.bbox_pdf || s.bbox;
+      [x1,y1,x2,y2] = pdfToImageCoords(pdfBox, page.page_size, w, h);
+    } else {
+      [x1,y1,x2,y2] = s.bbox || [0,0,0,0];
+    }
+
+    const rect = document.createElementNS("http://www.w3.org/2000/svg","rect");
+    rect.setAttribute("x", x1); rect.setAttribute("y", y1);
+    rect.setAttribute("width", Math.max(1, x2-x1)); rect.setAttribute("height", Math.max(1, y2-y1));
+    rect.setAttribute("fill", "none");
+    rect.setAttribute("stroke", boxColor(s.class_name));
+    rect.setAttribute("stroke-width", "2");
+    rect.style.pointerEvents = "auto";
+    rect.addEventListener("mouseenter", ()=> showTip(s, x1, y1));
+    rect.addEventListener("mouseleave", hideTip);
+    rect.addEventListener("click", ()=> highlightSymbol(s));
+    overlay.appendChild(rect);
+  });
+}
+
+function boxColor(cls=""){
+  const b = classBucket(cls);
+  if (b==="instrument") return "#19c37d";
+  if (b==="arrow") return "#ff3b30";
+  return "#ffb020";
+}
+
+/* tooltip */
+let tipEl;
+function showTip(s, x, y){
+  if(!tipEl){
+    tipEl = document.createElement("div");
+    tipEl.style.position="absolute"; tipEl.style.pointerEvents="none";
+    tipEl.style.background="#0f1436"; tipEl.style.border="1px solid var(--border)";
+    tipEl.style.padding="6px 8px"; tipEl.style.borderRadius="8px"; tipEl.style.fontSize="12px";
+    $("#pageWrap").appendChild(tipEl);
+  }
+  tipEl.innerHTML = `<strong>${toText(s.class_name)}</strong><br>${toText(s.text_inside_clean||s.text_nearby||s.text_inside) || "-"}<br><span class="muted">conf ${fmt(s.confidence)}</span>`;
+  tipEl.style.left = (x+10)+"px"; tipEl.style.top = (y+10)+"px"; tipEl.style.display="block";
+}
+function hideTip(){ if(tipEl) tipEl.style.display="none"; }
+
+function highlightSymbol(s){
+  const rows = [...document.querySelectorAll("#tbody .row")];
+  rows.forEach(r=>r.classList.remove("active"));
+  const row = rows.find(r=> (r.children[1].innerText||"").includes(s.class_name)) || null;
+  if(row){ row.classList.add("active"); row.scrollIntoView({block:"nearest"}); }
+}
+
+/* ---------- status ---------- */
+function setStatus(text, isErr=false){
+  const el = $("#statusBar"); el.textContent = text; el.style.color = isErr ? "#ffb7ad" : "#a8b0d9";
+}
+function setProgress(pct){
+  const bar = $("#progress");
+  if(pct<=0){ bar.style.display="none"; return; }
+  bar.style.display="block"; bar.firstElementChild.style.width = Math.min(100, pct)+"%";
+}
+
+/* init defaults */
+document.addEventListener("DOMContentLoaded", ()=>{
+  $("#minConf").value = FILTERS.minConf;
+  setZoom(1);  // initial
+});
+</script>
+</body>
+</html>

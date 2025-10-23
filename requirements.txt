@@ -1,0 +1,28 @@
+# Web Framework
+fastapi==0.115.2
+uvicorn[standard]==0.30.6
+
+# PDF Processing
+pymupdf==1.24.9
+pydantic==2.8.2
+
+# Computer Vision & ML
+opencv-python-headless==4.10.0.84
+numpy==1.26.4
+Pillow==10.4.0
+
+# YOLO
+ultralytics==8.3.2
+
+# OCR (Tesseract wrapper)
+pytesseract==0.3.13
+
+# Environment & Config
+python-dotenv==1.0.1
+
+# File handling
+python-multipart==0.0.12
+aiofiles==24.1.0
+
+# Utilities
+tqdm==4.66.5
